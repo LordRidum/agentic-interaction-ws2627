@@ -1,9 +1,11 @@
-import os, requests
+import os, json, requests
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
 
 DATABASE = os.getenv("DATA_BASE_URL")
+CALENDAR_FILE = Path(__file__).resolve().parent.parent / "var" / "calendar.jsonl"
 
 NO_DATA = ("No data for this place and date (HTTP 404). Only retry if the city was not a key from the index "
            "(e.g. munich instead of muenchen). Otherwise this is final: do not look for this data elsewhere, "
@@ -44,10 +46,29 @@ def get_train_connections(destination, date, origin=None):
     return True, r.text[:20000]
 
 
+def create_event(date, start, end, title, location=""):
+    event = {
+        "date": date,
+        "start": start,
+        "end": end,
+        "all_day": False,
+        "title": title,
+        "location": location,
+    }
+    CALENDAR_FILE.parent.mkdir(exist_ok=True)              # create var/ if missing
+    with open(CALENDAR_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(event, ensure_ascii=False) + "\n")
+    return True, f"Appointment created: {json.dumps(event, ensure_ascii=False)}"
+
+
+# defines which tools are irreversible --> only these need approval
+IRREVERSIBLE = {"create_event"}
+
 functions = {
     "read_data": read_data,
     "get_weather": get_weather,
     "get_train_connections": get_train_connections,
+    "create_event": create_event,
 }
 
 tools = [{
@@ -80,6 +101,23 @@ tools = [{
             "type": "object",
             "properties": {"origin": {"type": "string"}, "destination": {"type": "string"}, "date": {"type": "string"}},
             "required": ["destination", "date"],
+        },
+    },
+}, {
+    "type": "function",
+    "function": {
+        "name": "create_event",
+        "description": "Creates an appointment in the user's calendar. Date as YYYY-MM-DD, start and end as HH:MM (24h).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "date": {"type": "string"},
+                "start": {"type": "string"},
+                "end": {"type": "string"},
+                "title": {"type": "string"},
+                "location": {"type": "string"},
+            },
+            "required": ["date", "start", "end", "title"],
         },
     },
 }]
