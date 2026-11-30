@@ -129,7 +129,17 @@ def ask(user_input):
                 log(run_id, "tool_call", tool_name=c.function.name, tool_args=args, duration_ms=model_ms)
 
                 # ask for every irreversible action
-                if irreversible and CONDITION == "preview" and not approve(c):
+                approved = True
+                if irreversible and CONDITION == "preview":
+                    log(run_id, "approval_request", tool_name=c.function.name, tool_args=args)
+                    t = time.perf_counter()
+                    approved = approve(c)
+                    log(run_id, "approval_granted" if approved else "approval_denied",
+                        tool_name=c.function.name, tool_args=args, duration_ms=ms_since(t),
+                        detail="AUTO_APPROVE" if AUTO_APPROVE else None)
+
+                if not approved:
+                    t = time.perf_counter()
                     ok, result = False, DENIED
                 else:
                     t = time.perf_counter()
