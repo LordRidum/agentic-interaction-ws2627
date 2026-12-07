@@ -10,12 +10,13 @@ CONDITION = os.getenv("CONDITION") # condition from input
 LOG_FILE = "agent_log.json"
 
 
-def log(run_id, event, ok=True, tool_name=None, tool_args=None, duration_ms=None, detail=None):
+def log(run_id, event, ok=True, tool_name=None, tool_args=None, duration_ms=None, detail=None, trigger=None):
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "run_id": run_id,
         "condition": CONDITION,
         "event": event,
+        "trigger": trigger,
         "tool_name": tool_name,
         "tool_args": tool_args,
         "ok": ok,

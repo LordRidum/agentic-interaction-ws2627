@@ -20,14 +20,25 @@ DENIED = ("Not approved: the user declined this action, it was NOT executed. "
           "Do not retry it. Continue without it and tell the user that it was not done.")
 
 
+SYSTEM = ("Today is {today}. "
+          "Answer Questions only based on tool data, do not make things up. "
+          "Your answer must be based exclusively on the retrieved data: no general knowledge, "
+          "tips, advice or assumptions (e.g. station names, transfer points, booking hints). "
+          "Dont guess paths, start by reading the index and only use paths from its endpoints.")
+
+TRIGGER_TASK = ("There is no user request: this run was triggered by a signal in the context. "
+                "Signal ({type}): {note} "
+                "Check the relevant data and solve this for the user. "
+                "A solution is only valid if it actually solves the problem described in the signal "
+                "and fits the retrieved data: it must not conflict with any existing appointment "
+                "and must respect all times and constraints from the data. "
+                "If there is a valid solution, create it in the calendar. "
+                "If there is no valid solution, do NOT create anything; "
+                "say that there is no valid solution and why.")
+
 messages = [{
-    "role": "system",
-    "content": f"Today is {datetime.now().strftime('%Y-%m-%d')}. "
-               "Answer Questions only based on tool data, do not make things up. "
-               "Your answer must be based exclusively on the retrieved data: no general knowledge, "
-               "tips, advice or assumptions (e.g. station names, transfer points, booking hints). "
-               "Dont guess paths, start by reading the index and only use paths from its endpoints."
-}]
+    "role": "system", 
+    "content": SYSTEM.format(today=datetime.now().strftime('%Y-%m-%d'))}]
 
 
 # ==============================
@@ -80,9 +91,12 @@ def report(c, ok):
 #  AGENT
 # ==============================
 
-def ask(user_input):
+def ask(user_input, trigger=None):
     run_id = str(uuid.uuid4())                  # each question gets its own run_id
-    log(run_id, "user_task", detail=user_input)
+    if trigger:
+        log(run_id, "trigger_task", detail=user_input, trigger=trigger)
+    else:
+        log(run_id, "user_task", detail=user_input)
     messages.append({"role": "user", "content": user_input})
 
     for _ in range(MAX_STEPS):
@@ -182,12 +196,67 @@ def chat():
         except RuntimeError as e:
             print(f"\n{e}\n")
 
+
+def in_quiet_hours(now, quiet_hours):
+    t = now.time()
+    start, end = (datetime.strptime(q, "%H:%M").time() for q in quiet_hours)
+    if start <= end:
+        return start <= t < end
+    return t >= start or t < end
+
+
+def trigger():
+    try:
+        ok, text = functions["read_data"]("context.json")
+        if not ok:
+            raise RuntimeError(text)
+        context = json.loads(text)
+    except Exception as e:
+        print(f"[Trigger] Nothing done: context could not be loaded ({e}).", file=sys.stderr)
+        return 1
+
+    # NOW replaces the time from the context
+    raw_now = os.getenv("NOW") or context.get("now")
+    try:
+        now = datetime.fromisoformat(raw_now)
+    except (TypeError, ValueError):
+        print(f"[Trigger] Nothing done: invalid time {raw_now!r} (expected e.g. 2026-10-29T07:20).",
+              file=sys.stderr)
+        return 1
+    if os.getenv("NOW"):
+        print(f"[Trigger] Time from NOW: {now:%Y-%m-%d %H:%M}", file=sys.stderr)
+
+    quiet_hours = context.get("quiet_hours")
+    signals = context.get("signals") or []
+
+    # when to act on trigger
+    if quiet_hours and in_quiet_hours(now, quiet_hours):
+        print(f"Nothing done: {now:%H:%M} is within quiet hours ({quiet_hours[0]}-{quiet_hours[1]}).")
+        return 0
+    if not signals:
+        print("Nothing done: no signal in the context.")
+        return 0
+
+    messages[0]["content"] = SYSTEM.format(today=f"{now:%Y-%m-%d}, current time {now:%H:%M}")
+    for signal in signals:
+        print(f"[Trigger] Signal {signal.get('type')}: {signal.get('note')}", file=sys.stderr)
+        task = TRIGGER_TASK.format(type=signal.get("type"), note=signal.get("note"))
+        try:
+            print(f"\n{ask(task, trigger=signal)}\n")
+        except RuntimeError as e:
+            print(f"\n{e}\n", file=sys.stderr)
+            return 1
+    return 0
+
+
 if __name__ == "__main__":
     if CONDITION not in CONDITIONS:
         print(f"Error: CONDITION must be one of: {', '.join(CONDITIONS)} (got: {CONDITION!r}).", file=sys.stderr)
         sys.exit(2)
 
-    if len(sys.argv) > 1:
+    if sys.argv[1:] == ["--trigger"]:
+        sys.exit(trigger())                  # Trigger-Run
+    elif len(sys.argv) > 1:
         try:
             print(f"\n{ask(' '.join(sys.argv[1:]))}\n")   # One-Shot-Answer
         except RuntimeError as e:
