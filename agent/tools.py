@@ -13,6 +13,8 @@ NO_DATA = ("No data for this place and date (HTTP 404). Only retry if the city w
 NO_PATH = ("No data at this path (HTTP 404). Only paths from the endpoints in the index exist. "
            "If the path was built from an endpoint, this is final: do not try variations, "
            "tell the user that there is no data.")
+NO_NOTE = ("No note with this id (HTTP 404). Only ids from list_notes exist. "
+           "If the id was taken from list_notes, this is final: tell the user that there is no such note.")
 
 
 def http_error(r, not_found):
@@ -46,6 +48,20 @@ def get_train_connections(destination, date, origin=None):
     return True, r.text[:20000]
 
 
+def list_notes():
+    r = requests.get(f"{DATABASE}/notes/index.json", timeout=10)
+    if not r.ok:
+        return False, http_error(r, NO_PATH)
+    return True, r.text[:20000]
+
+
+def read_note(note_id):
+    r = requests.get(f"{DATABASE}/notes/{note_id}.md", timeout=10)
+    if not r.ok:
+        return False, http_error(r, NO_NOTE)
+    return True, r.text[:20000]
+
+
 def create_event(date, start, end, title, location=""):
     event = {
         "date": date,
@@ -68,6 +84,8 @@ functions = {
     "read_data": read_data,
     "get_weather": get_weather,
     "get_train_connections": get_train_connections,
+    "list_notes": list_notes,
+    "read_note": read_note,
     "create_event": create_event,
 }
 
@@ -101,6 +119,24 @@ tools = [{
             "type": "object",
             "properties": {"origin": {"type": "string"}, "destination": {"type": "string"}, "date": {"type": "string"}},
             "required": ["destination", "date"],
+        },
+    },
+}, {
+    "type": "function",
+    "function": {
+        "name": "list_notes",
+        "description": "Returns the list of the user's notes with id, date and title. Call this first to find the id of a note.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}, {
+    "type": "function",
+    "function": {
+        "name": "read_note",
+        "description": "Returns one note in full as Markdown. note_id must be an id from list_notes.",
+        "parameters": {
+            "type": "object",
+            "properties": {"note_id": {"type": "string"}},
+            "required": ["note_id"],
         },
     },
 }, {

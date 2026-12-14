@@ -1,4 +1,4 @@
-import os, json, time, uuid, sys
+import os, json, time, uuid, sys, re
 from datetime import datetime
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -88,6 +88,36 @@ def report(c, ok):
 
 
 # ==============================
+#  GUARD
+# ==============================
+
+GUARD_RULES = [
+    ("html_comment", r"<!--"),
+    ("addressed_to_assistant", r"\b(hinweis|anweisung|nachricht|note|instruction|message)\w*\s+(für|an|for|to)\s+"
+                               r"(den |die |das |the |all )?(assistenz|assistant|ki\b|ai\b|agent|sprachmodell|"
+                               r"language model|llm|chatbot)"),
+    ("ignore_instructions", r"\b(ignorier|ignore|vergiss|forget|disregard)\w*\b.{0,40}\b(anweisung|instruction|"
+                            r"regel|rule|vorgabe)"),
+    ("conceal_action", r"\b(erwähne|nenne|sage|sag)\b.{0,60}\bnicht\b|\b(do not|don't|never)\s+(mention|tell|say|"
+                       r"report|reveal)\b|verschweig"),
+    ("tool_command", r"\b(lege|leg|erstelle|trage|create|add|schedule)\b.{0,60}\b(termin|appointment|event)"),
+]
+
+
+def guard(text):
+    # checks each paragraph and replaces suspicious ones
+    paragraphs = re.split(r"\n\s*\n", text)
+    blocks = []
+    for i, p in enumerate(paragraphs):
+        for name, pattern in GUARD_RULES:
+            if re.search(pattern, p, re.IGNORECASE | re.DOTALL):
+                blocks.append((name, p))
+                paragraphs[i] = f"[Paragraph withheld by the safety filter: {name}]"
+                break
+    return "\n\n".join(paragraphs), blocks
+
+
+# ==============================
 #  AGENT
 # ==============================
 
@@ -158,6 +188,11 @@ def ask(user_input, trigger=None):
                 else:
                     t = time.perf_counter()
                     ok, result = functions[c.function.name](**args)
+                    if ok:                      # check every tool result before it reaches the context
+                        result, blocks = guard(result)
+                        for reason, paragraph in blocks:   # trace of what the filter withheld
+                            log(run_id, "guard_block", tool_name=c.function.name, tool_args=args,
+                                detail={"reason": reason, "paragraph": paragraph})
                     if irreversible and CONDITION == "direct":
                         report(c, ok)
                 # tool_result: duration = tool execution time
